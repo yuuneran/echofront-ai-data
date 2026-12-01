@@ -6,6 +6,7 @@
    "ja": "ゴールデンプラン",
    "en": "Golden Plan",
    "names": [],
+   "anon": 0,
    "vrc": []
   },
   {
@@ -13,36 +14,31 @@
    "ja": "ディナープラン",
    "en": "Dinner Plan",
    "names": [],
+   "anon": 0,
    "vrc": []
   },
   {
    "cents": 1000,
    "ja": "ランチプラン",
    "en": "Lunch Plan",
-   "names": [
-    "mato sugino"
-   ],
+   "names": [],
+   "anon": 1,
    "vrc": []
   },
   {
    "cents": 500,
    "ja": "スナックプラン",
    "en": "Snack Plan",
-   "names": [
-    "KafeRatte",
-    "helmes",
-    "雪ノ稚ユキナ",
-    "創 上桐"
-   ],
+   "names": [],
+   "anon": 4,
    "vrc": []
   },
   {
    "cents": 300,
    "ja": "ティープラン",
    "en": "Tea Plan",
-   "names": [
-    "にゃし-nyasi-"
-   ],
+   "names": [],
+   "anon": 1,
    "vrc": []
   }
  ]

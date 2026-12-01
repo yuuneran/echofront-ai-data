@@ -5,8 +5,10 @@
 //   環境変数 PATREON_TOKEN：Patreon の「Creator's Access Token」（https://www.patreon.com/portal/registration/register-clients で作る）
 //   環境変数 PATREON_CAMPAIGN_ID：（なくてよい）なければ、トークンの持ち主のキャンペーンを使う
 //   リポジトリの supporters-overrides.json（なくてよい）：
-//     {"hide": ["Patreon のユーザー番号", …], "rename": {"Patreon のユーザー番号": "板に出す名前", …}}
-//     載せたくないと言われた人を外す・VRChat の名前に置き換える。番号は --list で出る（名前は公開のファイルに書かない）。
+//     {"hide": ["Patreon のユーザー番号", …], "rename": {"Patreon のユーザー番号": "板に出す名前", …},
+//      "anon": ["Patreon のユーザー番号", "sha256:Patreon の名前の SHA-256（16 進）", …]}
+//     載せたくないと言われた人を外す・VRChat の名前に置き換える・「匿名の支援者」と出す。番号は --list で出る（名前は公開のファイルに書かない。
+//     番号が分からないときは、名前（cleanName のあと）の SHA-256 を "sha256:" を付けて書く）。
 //   --list：一覧を作らず、支援者の番号と名前と段を画面に出す（手元で確かめる用。Actions では使わない）
 //   環境変数 STATS_URL・STATS_EXPORT_TOKEN（成績サーバー。あれば使う。2026-12-01）：
 //     連携のページ（/link）で VRChat の名前を書いた人は、板にその名前を出す（ユーザー「連携したら VRChat の名前」）。
@@ -17,8 +19,13 @@
 // キャンペーンの持ち主（Ran）は、支援者として出てきても載せない（2026-12-01 ユーザー「私の名前は載せないように」）。
 // 段は、いま受け取れる段（currently_entitled_tiers）のうちいちばん高い段。段の名前は下の TIERS（日英）。
 // 段の中の並びは、支援を始めた日の早い順。名前は Patreon の名前（full_name）。
+// 匿名（2026-12-02 ユーザー「二人だけ匿名にするのは不自然なので、現状の支援者を全て匿名に変更。連携ページから匿名のチェックを外すことで名前を公開できるように」）：
+//   はじめは全員が匿名。名前が載るのは、連携のページで「匿名で載せる」の印を外した人だけ（載るのは書いた VRChat の名前。Patreon の名前は載せない）。
+//   匿名の人は段の names に入れず、段の anon（人数）に数える。板は名前の後ろに「匿名の支援者」の札をその数だけ並べる。特典（vrc）はそのまま残す。
+//   overrides の anon の人は、印を外していても匿名にする（運営が止めたいとき）。
 // 中身が同じなら書き換えない（毎日の不要なコミットを作らない）。失敗したら今のファイルを残して止まる（Actions が失敗のメールを送る）。
 
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 // Patreon の段（2026-12-01 ユーザー）。値段の高い順。値段（セント）で見分ける
@@ -96,7 +103,7 @@ async function statsLinks() {
   const res = await fetch(`${STATS_URL}/v2/export/links.json`, { headers: { authorization: `Bearer ${STATS_TOKEN}` } });
   if (!res.ok) throw new Error(`成績サーバーから連携の一覧を読めませんでした（${res.status}）`);
   const j = await res.json();
-  return new Map((j.links || []).map((l) => [String(l.id), cleanName(l.vrc)]));
+  return new Map((j.links || []).map((l) => [String(l.id), { vrc: cleanName(l.vrc), anon: Boolean(l.anon) }]));
 }
 
 async function statsSync(rows) {
@@ -114,6 +121,8 @@ async function statsSync(rows) {
 const overrides = existsSync("supporters-overrides.json") ? JSON.parse(readFileSync("supporters-overrides.json", "utf8")) : {};
 const hide = new Set((overrides.hide || []).map(String));
 const rename = overrides.rename || {};
+const anonSet = new Set((overrides.anon || []).map(String));
+const sha = (t) => "sha256:" + createHash("sha256").update(t, "utf8").digest("hex");
 
 try {
   const camp = await campaign();
@@ -131,13 +140,15 @@ try {
     if (cents === 0) cents = a.currently_entitled_amount_cents || 0;
     const tier = tierOf(cents);
     if (!tier) continue;
-    const vrc = links.get(userId) || "";
+    const link = links.get(userId) || null;
+    const vrc = link ? link.vrc : "";
     const name = vrc || cleanName(rename[userId] !== undefined ? rename[userId] : a.full_name);
-    rows.push({ userId, name, vrc, tier, start: a.pledge_relationship_start || "", hidden: hide.has(userId) });
+    const anon = !link || link.anon || !vrc || anonSet.has(userId) || anonSet.has(sha(cleanName(a.full_name))); // 連携して印を外した人だけ名前を出す
+    rows.push({ userId, name, vrc, tier, start: a.pledge_relationship_start || "", hidden: hide.has(userId), anon });
   }
   rows.sort((p, q) => (p.start < q.start ? -1 : p.start > q.start ? 1 : 0));
   if (LIST) {
-    for (const r of rows) console.log(`${r.userId}\t${r.tier.ja}\t${r.name}${r.vrc ? "\t（連携）" : ""}${r.hidden ? "\t（外す）" : ""}`);
+    for (const r of rows) console.log(`${r.userId}\t${r.tier.ja}\t${r.name}${r.vrc ? "\t（連携）" : ""}${r.hidden ? "\t（外す）" : ""}${r.anon ? "\t（匿名）" : ""}`);
     process.exit(0);
   }
   // names：板に出す名前（連携した人は VRChat の名前）。vrc：特典を有効にする VRChat の名前（連携した人だけ。板から外した人も特典は残す）
@@ -147,7 +158,8 @@ try {
       cents: t.cents,
       ja: t.ja,
       en: t.en,
-      names: rows.filter((r) => r.tier === t && !r.hidden && r.name).map((r) => r.name),
+      names: rows.filter((r) => r.tier === t && !r.hidden && !r.anon && r.name).map((r) => r.name),
+      anon: rows.filter((r) => r.tier === t && !r.hidden && r.anon).length,
       vrc: rows.filter((r) => r.tier === t && r.vrc).map((r) => r.vrc),
     })),
   };
