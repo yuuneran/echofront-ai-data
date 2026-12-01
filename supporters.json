@@ -19,21 +19,30 @@
    "cents": 1000,
    "ja": "ランチプラン",
    "en": "Lunch Plan",
-   "names": [],
+   "names": [
+    "mato sugino"
+   ],
    "vrc": []
   },
   {
    "cents": 500,
    "ja": "スナックプラン",
    "en": "Snack Plan",
-   "names": [],
+   "names": [
+    "KafeRatte",
+    "helmes",
+    "雪ノ稚ユキナ",
+    "創 上桐"
+   ],
    "vrc": []
   },
   {
    "cents": 300,
    "ja": "ティープラン",
    "en": "Tea Plan",
-   "names": [],
+   "names": [
+    "にゃし-nyasi-"
+   ],
    "vrc": []
   }
  ]
