@@ -14,6 +14,7 @@
 //     いまの支援者の段をサーバーへ送る（5 ドル以上の人の AI に名前を出すため）。
 //
 // 載せる人：いまの支援者（patron_status が active_patron）で、ティープラン（3 ドル）以上の人。無料のフォローは載せない。
+// キャンペーンの持ち主（Ran）は、支援者として出てきても載せない（2026-12-01 ユーザー「私の名前は載せないように」）。
 // 段は、いま受け取れる段（currently_entitled_tiers）のうちいちばん高い段。段の名前は下の TIERS（日英）。
 // 段の中の並びは、支援を始めた日の早い順。名前は Patreon の名前（full_name）。
 // 中身が同じなら書き換えない（毎日の不要なコミットを作らない）。失敗したら今のファイルを残して止まる（Actions が失敗のメールを送る）。
@@ -48,11 +49,13 @@ async function get(url) {
   return res.json();
 }
 
-async function campaignId() {
-  if (process.env.PATREON_CAMPAIGN_ID) return process.env.PATREON_CAMPAIGN_ID;
-  const j = await get(`${API}/campaigns`);
+/** キャンペーンの番号と、持ち主の Patreon のユーザー番号 */
+async function campaign() {
+  const j = await get(`${API}/campaigns?include=creator`);
   if (!j.data || j.data.length === 0) throw new Error("このトークンのキャンペーンが見つかりません");
-  return j.data[0].id;
+  const c = (process.env.PATREON_CAMPAIGN_ID && j.data.find((x) => x.id === process.env.PATREON_CAMPAIGN_ID)) || j.data[0];
+  const creator = c.relationships && c.relationships.creator && c.relationships.creator.data ? String(c.relationships.creator.data.id) : "";
+  return { id: c.id, creator };
 }
 
 async function members(id) {
@@ -113,13 +116,15 @@ const hide = new Set((overrides.hide || []).map(String));
 const rename = overrides.rename || {};
 
 try {
-  const { list, tierCents } = await members(await campaignId());
+  const camp = await campaign();
+  const { list, tierCents } = await members(camp.id);
   const links = await statsLinks();
   const rows = [];
   for (const m of list) {
     const a = m.attributes || {};
     if (a.patron_status !== "active_patron") continue;
     const userId = m.relationships && m.relationships.user && m.relationships.user.data ? String(m.relationships.user.data.id) : "";
+    if (camp.creator && userId === camp.creator) continue; // 持ち主は載せない
     let cents = 0;
     const ent = m.relationships && m.relationships.currently_entitled_tiers ? m.relationships.currently_entitled_tiers.data || [] : [];
     for (const t of ent) cents = Math.max(cents, tierCents.get(t.id) || 0);
