@@ -1,0 +1,42 @@
+# GitHub Actions の雛形：毎日 1 回、Patreon から支援者の名前の一覧（supporters.json）を作り、GitHub Pages に置く（2026-12-01）。
+# 使い方（Server/README.md の「支援者の名前の一覧」）：
+#   GitHub Pages 用のリポジトリ（echofront-ai-data）に、このファイルを .github/workflows/update-supporters.yml としてコピーし、
+#   update-supporters.mjs と supporters.sample.json（名前を supporters.json に変えて）をリポジトリのいちばん上にコピーする。
+#   リポジトリの Settings → Secrets and variables → Actions → Secrets に PATREON_TOKEN（Patreon の Creator's Access Token）を入れる。
+#   STATS_URL と STATS_EXPORT_TOKEN は AI のデータの更新と同じ物を使う（連携した人の VRChat の名前を読み、段を成績サーバーへ送る）。
+name: 支援者の名前の一覧を更新
+
+on:
+  schedule:
+    - cron: "11 19 * * *" # 毎日 19:11（世界時）＝ 日本時間 4:11（AI のデータの 30 分後）
+  workflow_dispatch: # Actions の画面から手で動かすこともできる
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Patreon から名前の一覧を作る
+        run: node update-supporters.mjs --out supporters.json
+        env:
+          PATREON_TOKEN: ${{ secrets.PATREON_TOKEN }}
+          PATREON_CAMPAIGN_ID: ${{ vars.PATREON_CAMPAIGN_ID }}
+          STATS_URL: ${{ vars.STATS_URL }}
+          STATS_EXPORT_TOKEN: ${{ secrets.STATS_EXPORT_TOKEN }}
+      - name: 変わっていたら保存する
+        run: |
+          if git diff --quiet -- supporters.json && git ls-files --error-unmatch supporters.json >/dev/null 2>&1; then
+            echo "変わっていない"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add supporters.json
+          git commit -m "支援者の名前の一覧を更新"
+          git push

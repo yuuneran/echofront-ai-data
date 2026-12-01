@@ -1,0 +1,40 @@
+{
+ "v": 1,
+ "tiers": [
+  {
+   "cents": 5000,
+   "ja": "ゴールデンプラン",
+   "en": "Golden Plan",
+   "names": [],
+   "vrc": []
+  },
+  {
+   "cents": 2000,
+   "ja": "ディナープラン",
+   "en": "Dinner Plan",
+   "names": [],
+   "vrc": []
+  },
+  {
+   "cents": 1000,
+   "ja": "ランチプラン",
+   "en": "Lunch Plan",
+   "names": [],
+   "vrc": []
+  },
+  {
+   "cents": 500,
+   "ja": "スナックプラン",
+   "en": "Snack Plan",
+   "names": [],
+   "vrc": []
+  },
+  {
+   "cents": 300,
+   "ja": "ティープラン",
+   "en": "Tea Plan",
+   "names": [],
+   "vrc": []
+  }
+ ]
+}
