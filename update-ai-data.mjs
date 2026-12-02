@@ -561,7 +561,11 @@ var PRACTICE_PROFILE = {
 // src/mmr.js
 var MMR_RULES = {
   start: 1e3,
-  // はじめの MMR（全員の平均もここにそろえる）。2026-11-05 のテストで、前の 1300＝今の 1000 がちょうどよいと決まった
+  // はじめの MMR。2026-11-05 のテストで、前の 1300＝今の 1000 がちょうどよいと決まった
+  mean: 1500,
+  // 全員の平均をここにそろえる（2026-12-02 ユーザーの決定。強さの目安の 1500＝中級者がほどよく楽しめる。前は start と同じ 1000）
+  ramp: 10,
+  // ずらす量は、MMR を動かした試合の数に合わせて少しずつ足す（0 試合で 0・この数で全部）。初めての人は start のまま始まる
   near: 750,
   // 差がこれより大きい AI は数えない（ワールドが数える）
   scale: 1e3,
@@ -621,39 +625,56 @@ function kOf(n, rules = MMR_RULES) {
   }
   return rules.kLast;
 }
+function rampOf(n, rules = MMR_RULES) {
+  return rules.ramp > 0 ? Math.min(1, Math.max(0, n) / rules.ramp) : 1;
+}
+function shownMmr(mmr, n, shift, rules = MMR_RULES) {
+  return mmr + (shift ?? 0) * rampOf(n, rules);
+}
 function expectedOf(mine, ai, rules = MMR_RULES) {
   return 1 / (1 + 10 ** ((ai - mine) / rules.scale));
 }
-function updateMmr(mmr, n, result, aiMmr, nearPct, rules = MMR_RULES) {
+function updateMmr(mmr, n, result, aiMmr, nearPct, rules = MMR_RULES, shift = 0) {
   if (aiMmr == null || !(nearPct > 0)) return { mmr, n, moved: false };
-  return { mmr: mmr + kOf(n, rules) * (nearPct / 100) * (result - expectedOf(mmr, aiMmr, rules)), n: n + 1, moved: true };
+  return { mmr: mmr + kOf(n, rules) * (nearPct / 100) * (result - expectedOf(shownMmr(mmr, n, shift, rules), aiMmr, rules)), n: n + 1, moved: true };
 }
 function sortMatches(matches) {
   return [...matches].sort((a, b) => (a.endedAt ?? 0) - (b.endedAt ?? 0) || (a.id ?? 0) - (b.id ?? 0));
 }
-function replayPlayer(matches, rules = MMR_RULES) {
+function replayPlayer(matches, rules = MMR_RULES, shift = { gun: 0, act: 0 }) {
   let gun = { mmr: rules.start, n: 0 };
   let act = { mmr: rules.start, n: 0 };
   const steps = [];
   for (const match of sortMatches(matches)) {
     const s = match.stats;
     const r = matchScores(s, rules);
-    gun = updateMmr(gun.mmr, gun.n, r.gun, s.gun_ai_mmr, s.gun_near_pct, rules);
-    act = updateMmr(act.mmr, act.n, r.act, s.act_ai_mmr, s.act_near_pct, rules);
-    steps.push({ match, gun: gun.mmr, act: act.mmr });
+    gun = updateMmr(gun.mmr, gun.n, r.gun, s.gun_ai_mmr, s.gun_near_pct, rules, shift.gun);
+    act = updateMmr(act.mmr, act.n, r.act, s.act_ai_mmr, s.act_near_pct, rules, shift.act);
+    steps.push({ match, gun: gun.mmr, act: act.mmr, gunN: gun.n, actN: act.n });
   }
   return { gun: gun.mmr, act: act.mmr, gunN: gun.n, actN: act.n, count: steps.length, steps };
 }
 function mmrShift(players, rules = MMR_RULES) {
   const list = players.filter((p) => p.count >= SHIFT_MIN_MATCHES);
   if (list.length === 0) return { gun: 0, act: 0 };
-  const avg = (key) => list.reduce((a, p) => a + p[key], 0) / list.length;
-  return { gun: rules.start - avg("gun"), act: rules.start - avg("act") };
+  const mean = rules.mean ?? rules.start;
+  const one = (key, nKey) => {
+    const avg = list.reduce((a, p) => a + p[key], 0) / list.length;
+    const w = list.reduce((a, p) => a + rampOf(p[nKey] ?? 0, rules), 0) / list.length;
+    return w > 0 ? (mean - avg) / w : 0;
+  };
+  return { gun: one("gun", "gunN"), act: one("act", "actN") };
 }
 function replayAll(groups, rules = MMR_RULES) {
-  const players = /* @__PURE__ */ new Map();
-  for (const [key, matches] of groups) players.set(key, replayPlayer(matches, rules));
-  return { players, shift: mmrShift([...players.values()], rules) };
+  const list = [...groups];
+  let shift = { gun: 0, act: 0 };
+  let players = /* @__PURE__ */ new Map();
+  for (let pass = 0; pass < 2; pass++) {
+    players = /* @__PURE__ */ new Map();
+    for (const [key, matches] of list) players.set(key, replayPlayer(matches, rules, shift));
+    shift = mmrShift([...players.values()], rules);
+  }
+  return { players, shift };
 }
 
 // src/validate.js
@@ -883,8 +904,8 @@ function aggregate(records, options = {}) {
       code: isCode(key) ? key : null,
       name: latest ? latest.name.slice(0, MAX_DISPLAY_NAME) : null,
       n: rows.length,
-      gun: roundMmr(mmr.players.get(key).gun + mmr.shift.gun),
-      act: roundMmr(mmr.players.get(key).act + mmr.shift.act),
+      gun: roundMmr(shownMmr(mmr.players.get(key).gun, mmr.players.get(key).gunN, mmr.shift.gun, MMR_RULES)),
+      act: roundMmr(shownMmr(mmr.players.get(key).act, mmr.players.get(key).actN, mmr.shift.act, MMR_RULES)),
       stats: combineMatches(rows),
       pos: combinePositions(rows)
     };
