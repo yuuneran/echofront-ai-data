@@ -1124,14 +1124,22 @@ function checkPos(p) {
 var MAX_BYTES = 512 * 1024;
 async function run({ url, token, out, now = Date.now(), minWorldVer = "" }) {
   if (!url || !token) throw new Error("STATS_URL と STATS_EXPORT_TOKEN を設定する");
-  const q = minWorldVer ? `?minVer=${encodeURIComponent(minWorldVer)}` : "";
-  const res = await fetch(`${url.replace(/\/+$/, "")}/v2/export/matches.json${q}`, {
-    headers: { authorization: `Bearer ${token}` }
-  });
-  if (!res.ok) throw new Error(`取り出せなかった（${res.status}）`);
-  const raw = await res.json();
-  if (raw?.format !== 2 || !Array.isArray(raw.matches)) throw new Error("取り出した成績の形がおかしい");
-  const json = aggregate(raw.matches, { now, minWorldVer, aiStats: raw.aiStats ?? [] });
+  const base = `${url.replace(/\/+$/, "")}/v2/export/matches.json`;
+  const matches = [];
+  let aiStats = [];
+  for (let after = 0, pages = 0; after != null; pages++) {
+    if (pages >= 1e3) throw new Error("取り出しが終わらない（1,000 回を超えた）");
+    const q = new URLSearchParams({ after: String(after) });
+    if (minWorldVer) q.set("minVer", minWorldVer);
+    const res = await fetch(`${base}?${q}`, { headers: { authorization: `Bearer ${token}` } });
+    if (!res.ok) throw new Error(`取り出せなかった（${res.status}）`);
+    const raw = await res.json();
+    if (raw?.format !== 2 || !Array.isArray(raw.matches) || !("next" in raw)) throw new Error("取り出した成績の形がおかしい（サーバーが古いときは配備し直す）");
+    if (after === 0) aiStats = raw.aiStats ?? [];
+    for (const m of raw.matches) matches.push(m);
+    after = raw.next;
+  }
+  const json = aggregate(matches, { now, minWorldVer, aiStats });
   const problems = checkOutput(json);
   if (problems.length) throw new Error("作った JSON の形がおかしい: " + problems.slice(0, 5).join("・"));
   const text = JSON.stringify(json) + "\n";
