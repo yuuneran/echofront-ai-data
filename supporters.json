@@ -6,40 +6,35 @@
    "ja": "ゴールデンプラン",
    "en": "Golden Plan",
    "names": [],
-   "anon": 0,
-   "vrc": []
+   "anon": 0
   },
   {
    "cents": 2000,
    "ja": "ディナープラン",
    "en": "Dinner Plan",
    "names": [],
-   "anon": 0,
-   "vrc": []
+   "anon": 0
   },
   {
    "cents": 1000,
    "ja": "ランチプラン",
    "en": "Lunch Plan",
    "names": [],
-   "anon": 1,
-   "vrc": []
+   "anon": 1
   },
   {
    "cents": 500,
    "ja": "スナックプラン",
    "en": "Snack Plan",
    "names": [],
-   "anon": 4,
-   "vrc": []
+   "anon": 4
   },
   {
    "cents": 300,
    "ja": "ティープラン",
    "en": "Tea Plan",
    "names": [],
-   "anon": 1,
-   "vrc": []
+   "anon": 1
   }
  ]
 }
