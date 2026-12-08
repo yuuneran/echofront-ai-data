@@ -26,8 +26,10 @@
    "cents": 500,
    "ja": "スナックプラン",
    "en": "Snack Plan",
-   "names": [],
-   "anon": 4
+   "names": [
+    "佐衛乃平太"
+   ],
+   "anon": 3
   },
   {
    "cents": 300,
