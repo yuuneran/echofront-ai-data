@@ -566,6 +566,8 @@ var MMR_RULES = {
   // 全員の平均をここにそろえる（2026-12-02 ユーザーの決定。強さの目安の 1500＝中級者がほどよく楽しめる。前は start と同じ 1000）
   ramp: 10,
   // ずらす量は、MMR を動かした試合の数に合わせて少しずつ足す（0 試合で 0・この数で全部）。初めての人は start のまま始まる
+  maxStep: 100,
+  // 1 試合で見せる MMR が動くのは、ずらす量の効き方が増えた分も含めて、上下とも最大でこれだけ（2026-12-09 Ran「一試合で変動するMMRは最大で100（序盤の補正込み）」）
   near: 750,
   // 差がこれより大きい AI は数えない（ワールドが数える）
   scale: 1e3,
@@ -636,7 +638,17 @@ function expectedOf(mine, ai, rules = MMR_RULES) {
 }
 function updateMmr(mmr, n, result, aiMmr, nearPct, rules = MMR_RULES, shift = 0) {
   if (aiMmr == null || !(nearPct > 0)) return { mmr, n, moved: false };
-  return { mmr: mmr + kOf(n, rules) * (nearPct / 100) * (result - expectedOf(shownMmr(mmr, n, shift, rules), aiMmr, rules)), n: n + 1, moved: true };
+  const before = shownMmr(mmr, n, shift, rules);
+  const next = mmr + kOf(n, rules) * (nearPct / 100) * (result - expectedOf(before, aiMmr, rules));
+  return { mmr: capStep(next, before, n + 1, shift, rules), n: n + 1, moved: true };
+}
+function capStep(next, before, nAfter, shift, rules = MMR_RULES) {
+  const max = rules.maxStep;
+  if (!(max > 0)) return next;
+  const diff = shownMmr(next, nAfter, shift, rules) - before;
+  if (diff > max) return next - (diff - max);
+  if (diff < -max) return next - (diff + max);
+  return next;
 }
 function sortMatches(matches) {
   return [...matches].sort((a, b) => (a.endedAt ?? 0) - (b.endedAt ?? 0) || (a.id ?? 0) - (b.id ?? 0));
@@ -655,13 +667,10 @@ function replayPlayer(matches, rules = MMR_RULES, shift = { gun: 0, act: 0 }) {
   return { gun: gun.mmr, act: act.mmr, gunN: gun.n, actN: act.n, count: steps.length, steps };
 }
 function mmrShift(players, rules = MMR_RULES) {
-  const list = players.filter((p) => p.count >= SHIFT_MIN_MATCHES);
-  if (list.length === 0) return { gun: 0, act: 0 };
   const mean = rules.mean ?? rules.start;
   const one = (key, nKey) => {
-    const avg = list.reduce((a, p) => a + p[key], 0) / list.length;
-    const w = list.reduce((a, p) => a + rampOf(p[nKey] ?? 0, rules), 0) / list.length;
-    return w > 0 ? (mean - avg) / w : 0;
+    const list = players.filter((p) => (p[nKey] ?? 0) >= SHIFT_MIN_MATCHES);
+    return list.length === 0 ? 0 : mean - list.reduce((a, p) => a + p[key], 0) / list.length;
   };
   return { gun: one("gun", "gunN"), act: one("act", "actN") };
 }
