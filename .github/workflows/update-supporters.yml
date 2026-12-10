@@ -1,4 +1,4 @@
-# GitHub Actions の雛形：毎日 1 回、Patreon から支援者の名前の一覧（supporters.json）を作り、GitHub Pages に置く（2026-12-01）。
+# GitHub Actions の雛形：1 時間ごとに、Patreon から支援者の名前の一覧（supporters.json）を作り、GitHub Pages に置く（2026-12-01。2026-12-10 に毎日 1 回から 1 時間ごとに）。
 # 使い方（Server/README.md の「支援者の名前の一覧」）：
 #   GitHub Pages 用のリポジトリ（echofront-ai-data）に、このファイルを .github/workflows/update-supporters.yml としてコピーし、
 #   update-supporters.mjs と supporters.sample.json（名前を supporters.json に変えて）をリポジトリのいちばん上にコピーする。
@@ -8,7 +8,7 @@ name: 支援者の名前の一覧を更新
 
 on:
   schedule:
-    - cron: "11 19 * * *" # 毎日 19:11（世界時）＝ 日本時間 4:11（AI のデータの 30 分後）
+    - cron: "11 * * * *" # 毎時 11 分（2026-12-10 Ran「1 時間ごと」。前は毎日 1 回・日本時間 4:11 で、反映まで最大で約 1 日かかった。AI のデータ〔毎日 3:41〕とは時刻をずらす）
   workflow_dispatch: # Actions の画面から手で動かすこともできる
 
 permissions:
