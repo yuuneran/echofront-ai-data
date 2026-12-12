@@ -169,7 +169,23 @@ var FIELDS = [
   vehCount("heli_death_aa", "操縦しているヘリが対空砲で壊された回数", "回", 100),
   vehCount("heli_death_stinger", "操縦しているヘリがスティンガーで壊された回数", "回", 100),
   vehCount("heli_death_crash", "操縦しているヘリが墜落した回数", "回", 100),
-  vehCount("heli_death_other", "操縦しているヘリがそのほかで壊された回数", "回", 100)
+  vehCount("heli_death_other", "操縦しているヘリがそのほかで壊された回数", "回", 100),
+  // ── 新しい MMR の式に使う記録 ──（128〜141。schema 11 から。2026-12-13 Ran。SPEC-v2.md の 8 章。記録するだけで配布のファイルには入れない）
+  // score_total はいつも送る（0 でも）ので、これがある試合を「新しい式で計算する試合」とみなす（mmr.js の usesV2）
+  count("obj_score", "目標の点（フラッグ・爆弾で取ったスコア）", "点", 6e4),
+  count("obj_kills", "拠点の近く（60m 以内）で倒した数", "回", 500),
+  count("score_total", "試合のスコア合計", "点", 6e4),
+  count("duel_won", "撃ち合いに勝った数", "回", 1e3),
+  count("duel_lost", "撃ち合いに負けた数", "回", 1e3),
+  count("veh_mg_shots", "乗り物の機関銃を撃った数（戦車の副武器・輸送車）", "発", 3e4),
+  count("veh_mg_hits", "乗り物の機関銃が当たった数", "発", 3e4),
+  count("veh_cannon_shots", "ヘリの機関砲を撃った数", "発", 3e4),
+  count("veh_cannon_hits", "ヘリの機関砲が当たった数", "発", 3e4),
+  count("veh_direct_shots", "直撃の弾を撃った数（戦車の主砲・ヘリのロケット。追尾ミサイルは数えない）", "発", 5e3),
+  count("veh_direct_hits", "直撃の弾が当たった数", "発", 5e3),
+  { key: "veh_ai_mmr", label: "近い AI の車両 MMR", unit: "MMR", kind: "number", scale: 1, min: 0, max: 9999, jitter: 0, recordOnly: true },
+  { ...pct("veh_near_pct", "車両 MMR を比べた AI のうち近い割合", 0), recordOnly: true },
+  count("exposed_sec", "敵から見えていた秒数", "秒", 10800)
 ];
 var POS_FIELDS = FIELDS.filter((f) => f.kind === "position");
 var PROFILE_APPENDED_KEYS = [
@@ -587,6 +603,117 @@ var MMR_RULES = {
   pick: { offset: -125, spread: 250, gunWeight: 2 }
   // AI の選び方（ワールドが使う）
 };
+var MMR_RULES_V2 = {
+  start: 1e3,
+  mean: 1500,
+  ramp: 10,
+  maxStep: 100,
+  near: 750,
+  scale: 1e3,
+  kSteps: [[10, 120], [30, 80]],
+  kLast: 40,
+  base: {
+    kpm: 0.6,
+    // 戦闘：歩兵の 1 分あたりのキル
+    acc: 22,
+    // 戦闘：命中率（%）
+    riskDpm: 1,
+    // 戦闘：敵から見えていた 1 分あたりのデス（少ないほど高い）
+    objPm: 30,
+    // 行動：1 分あたりの目標の点
+    objKillPm: 0.2,
+    // 行動：1 分あたりの拠点の近くで倒した数
+    scorePm: 250,
+    // 行動：1 分あたりのスコア
+    life: 1.5,
+    // 行動：1 回の命の長さ（分）
+    vKpm: 0.5,
+    // 車両：乗っていた 1 分あたりの倒した数
+    vDestroyPm: 0.1,
+    // 車両：乗っていた 1 分あたりの壊した数
+    vDpm: 0.2,
+    // 車両：乗っていた 1 分あたりの死亡（少ないほど高い）
+    mgAcc: 15,
+    // 車両：機関銃の命中率（%）
+    cannonAcc: 10,
+    // 車両：ヘリの機関砲の命中率（%）
+    directAcc: 35
+    // 車両：直撃の弾の命中率（%）
+  },
+  fight: { kpm: 35, duel: 30, risk: 20, acc: 15 },
+  act: { obj: 40, objKills: 20, score: 10, life: 30 },
+  veh: { kills: 30, destroy: 15, death: 25, acc: 30 },
+  duelMin: 2,
+  // 撃ち合いの勝率は、勝ちと負けを合わせてこの数から数える
+  riskMinSec: 30,
+  // 危険の中での生存は、敵から見えていた秒数がこれから数える
+  vehMinSec: 60,
+  // 車両 MMR は、乗っていた秒数がこれ以上か、乗っていて死亡した試合だけ動かす
+  pick: { offset: -125, spread: 250, gunWeight: 2 }
+};
+function usesV2(stats) {
+  return stats != null && stats.score_total != null;
+}
+function weighted(pairs) {
+  let sum = 0;
+  let weight = 0;
+  for (const [w, v] of pairs) {
+    if (v == null) continue;
+    sum += w * v;
+    weight += w;
+  }
+  return weight > 0 ? sum / weight : null;
+}
+function matchScoresV2(stats, rules = MMR_RULES_V2) {
+  const s = stats;
+  const n = (v) => v ?? 0;
+  const b = rules.base;
+  const minutes = n(s.match_minutes);
+  const m = Math.max(minutes, 1);
+  const vehSec = n(s.veh_drive_sec) + n(s.veh_gun_sec) + n(s.veh_ride_sec);
+  const foot = Math.max(minutes - vehSec / 60, 1);
+  const deaths = n(s.deaths);
+  const footDeaths = Math.max(deaths - n(s.veh_deaths), 0);
+  const won = n(s.duel_won);
+  const lost = n(s.duel_lost);
+  const parts2 = {
+    kpm: share(n(s.kills) / foot, b.kpm),
+    duel: won + lost >= rules.duelMin ? won / (won + lost) : null,
+    risk: n(s.exposed_sec) >= rules.riskMinSec ? b.riskDpm / (footDeaths / (s.exposed_sec / 60) + b.riskDpm) : null,
+    acc: s.accuracy != null ? share(s.accuracy, b.acc) : null,
+    obj: share(n(s.obj_score) / m, b.objPm),
+    objKills: share(n(s.obj_kills) / m, b.objKillPm),
+    score: share(n(s.score_total) / m, b.scorePm),
+    life: share(minutes / (deaths + 1), b.life),
+    vKills: null,
+    vDestroy: null,
+    vDeath: null,
+    vAcc: null
+  };
+  const f = rules.fight;
+  const fight = weighted([[f.kpm, parts2.kpm], [f.duel, parts2.duel], [f.risk, parts2.risk], [f.acc, parts2.acc]]);
+  const a = rules.act;
+  const act = weighted([[a.obj, parts2.obj], [a.objKills, parts2.objKills], [a.score, parts2.score], [a.life, parts2.life]]);
+  let veh2 = null;
+  if (vehSec >= rules.vehMinSec || n(s.veh_deaths) >= 1) {
+    const vm = Math.max(vehSec / 60, 1);
+    parts2.vKills = share(n(s.veh_kills) / vm, b.vKpm);
+    parts2.vDestroy = share((n(s.veh_destroy_car) + n(s.veh_destroy_tank) + n(s.veh_destroy_heli)) / vm, b.vDestroyPm);
+    parts2.vDeath = b.vDpm / (n(s.veh_deaths) / vm + b.vDpm);
+    let shots = 0;
+    let sum = 0;
+    for (const [shotKey, hitKey, base] of [["veh_mg_shots", "veh_mg_hits", b.mgAcc], ["veh_cannon_shots", "veh_cannon_hits", b.cannonAcc], ["veh_direct_shots", "veh_direct_hits", b.directAcc]]) {
+      const k = n(s[shotKey]);
+      if (k < 1) continue;
+      shots += k;
+      sum += k * share(Math.min(n(s[hitKey]), k) / k * 100, base);
+    }
+    parts2.vAcc = shots > 0 ? sum / shots : null;
+    const v = rules.veh;
+    veh2 = weighted([[v.kills, parts2.vKills], [v.destroy, parts2.vDestroy], [v.death, parts2.vDeath], [v.acc, parts2.vAcc]]);
+  }
+  return { fight, act, veh: veh2, parts: parts2 };
+}
 var SHIFT_MIN_MATCHES = 3;
 function share(x, b) {
   return x + b === 0 ? 0.5 : x / (x + b);
@@ -653,18 +780,26 @@ function capStep(next, before, nAfter, shift, rules = MMR_RULES) {
 function sortMatches(matches) {
   return [...matches].sort((a, b) => (a.endedAt ?? 0) - (b.endedAt ?? 0) || (a.id ?? 0) - (b.id ?? 0));
 }
-function replayPlayer(matches, rules = MMR_RULES, shift = { gun: 0, act: 0 }) {
+function replayPlayer(matches, rules = MMR_RULES, shift = { gun: 0, act: 0, veh: 0 }, rules2 = MMR_RULES_V2) {
   let gun = { mmr: rules.start, n: 0 };
   let act = { mmr: rules.start, n: 0 };
+  let veh2 = { mmr: rules2.start, n: 0 };
   const steps = [];
   for (const match of sortMatches(matches)) {
     const s = match.stats;
-    const r = matchScores(s, rules);
-    gun = updateMmr(gun.mmr, gun.n, r.gun, s.gun_ai_mmr, s.gun_near_pct, rules, shift.gun);
-    act = updateMmr(act.mmr, act.n, r.act, s.act_ai_mmr, s.act_near_pct, rules, shift.act);
-    steps.push({ match, gun: gun.mmr, act: act.mmr, gunN: gun.n, actN: act.n });
+    if (usesV2(s)) {
+      const r = matchScoresV2(s, rules2);
+      if (r.fight != null) gun = updateMmr(gun.mmr, gun.n, r.fight, s.gun_ai_mmr, s.gun_near_pct, rules2, shift.gun ?? 0);
+      act = updateMmr(act.mmr, act.n, r.act, s.act_ai_mmr, s.act_near_pct, rules2, shift.act ?? 0);
+      if (r.veh != null) veh2 = updateMmr(veh2.mmr, veh2.n, r.veh, s.veh_ai_mmr, s.veh_near_pct, rules2, shift.veh ?? 0);
+    } else {
+      const r = matchScores(s, rules);
+      gun = updateMmr(gun.mmr, gun.n, r.gun, s.gun_ai_mmr, s.gun_near_pct, rules, shift.gun ?? 0);
+      act = updateMmr(act.mmr, act.n, r.act, s.act_ai_mmr, s.act_near_pct, rules, shift.act ?? 0);
+    }
+    steps.push({ match, gun: gun.mmr, act: act.mmr, veh: veh2.mmr, gunN: gun.n, actN: act.n, vehN: veh2.n });
   }
-  return { gun: gun.mmr, act: act.mmr, gunN: gun.n, actN: act.n, count: steps.length, steps };
+  return { gun: gun.mmr, act: act.mmr, veh: veh2.mmr, gunN: gun.n, actN: act.n, vehN: veh2.n, count: steps.length, steps };
 }
 function mmrShift(players, rules = MMR_RULES) {
   const mean = rules.mean ?? rules.start;
@@ -672,15 +807,15 @@ function mmrShift(players, rules = MMR_RULES) {
     const list = players.filter((p) => (p[nKey] ?? 0) >= SHIFT_MIN_MATCHES);
     return list.length === 0 ? 0 : mean - list.reduce((a, p) => a + p[key], 0) / list.length;
   };
-  return { gun: one("gun", "gunN"), act: one("act", "actN") };
+  return { gun: one("gun", "gunN"), act: one("act", "actN"), veh: one("veh", "vehN") };
 }
-function replayAll(groups, rules = MMR_RULES) {
+function replayAll(groups, rules = MMR_RULES, rules2 = MMR_RULES_V2) {
   const list = [...groups];
-  let shift = { gun: 0, act: 0 };
+  let shift = { gun: 0, act: 0, veh: 0 };
   let players = /* @__PURE__ */ new Map();
   for (let pass = 0; pass < 2; pass++) {
     players = /* @__PURE__ */ new Map();
-    for (const [key, matches] of list) players.set(key, replayPlayer(matches, rules, shift));
+    for (const [key, matches] of list) players.set(key, replayPlayer(matches, rules, shift, rules2));
     shift = mmrShift([...players.values()], rules);
   }
   return { players, shift };
@@ -904,8 +1039,8 @@ function aggregate(records, options = {}) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(r);
   }
-  const mmr = replayAll(groups, MMR_RULES);
-  const mmrShift2 = { gun: roundMmr(mmr.shift.gun), act: roundMmr(mmr.shift.act) };
+  const mmr = replayAll(groups, MMR_RULES, MMR_RULES_V2);
+  const mmrShift2 = { gun: roundMmr(mmr.shift.gun), act: roundMmr(mmr.shift.act), veh: roundMmr(mmr.shift.veh) };
   const players = [...groups.entries()].sort(([a], [b]) => cmpId(a, b)).map(([key, rows]) => {
     const latest = [...rows].sort((a, b) => cmpNum(b.id, a.id)).find((r) => typeof r.name === "string" && r.name);
     return {
@@ -915,6 +1050,7 @@ function aggregate(records, options = {}) {
       n: rows.length,
       gun: roundMmr(shownMmr(mmr.players.get(key).gun, mmr.players.get(key).gunN, mmr.shift.gun, MMR_RULES)),
       act: roundMmr(shownMmr(mmr.players.get(key).act, mmr.players.get(key).actN, mmr.shift.act, MMR_RULES)),
+      veh: roundMmr(shownMmr(mmr.players.get(key).veh, mmr.players.get(key).vehN, mmr.shift.veh, MMR_RULES_V2)),
       stats: combineMatches(rows),
       pos: combinePositions(rows)
     };
@@ -933,7 +1069,7 @@ function aggregate(records, options = {}) {
     for (const f of PROFILE_FIELDS) out2[f.key] = stats[f.key] ?? (f.keepNull ? null : medians[f.key]);
     return out2;
   };
-  let bases = players.map((p) => ({ id: p.key, kind: "real", code: p.code, name: p.name, n: p.n, gun: p.gun, act: p.act, stats: fill(p.stats), pos: p.pos }));
+  let bases = players.map((p) => ({ id: p.key, kind: "real", code: p.code, name: p.name, n: p.n, gun: p.gun, act: p.act, veh: p.veh, stats: fill(p.stats), pos: p.pos }));
   if (bases.length > opt.maxProfiles) {
     bases.sort((a, b) => a.gun - b.gun || cmpId(a.id, b.id));
     const picked = [];
@@ -944,7 +1080,7 @@ function aggregate(records, options = {}) {
   }
   const seedUsed = players.length < opt.seedUntil;
   if (seedUsed) {
-    for (const s of SEED_PROFILES) bases.push({ id: s.id, kind: "seed", code: null, name: null, n: 0, gun: s.mmr, act: s.mmr, stats: fill(s.stats), pos: null });
+    for (const s of SEED_PROFILES) bases.push({ id: s.id, kind: "seed", code: null, name: null, n: 0, gun: s.mmr, act: s.mmr, veh: s.mmr, stats: fill(s.stats), pos: null });
   }
   const profiles = [];
   const copies = Math.min(opt.maxCopiesPerSource, Math.max(1, Math.ceil(opt.targetProfiles / Math.max(bases.length, 1))));
@@ -961,19 +1097,21 @@ function aggregate(records, options = {}) {
     if (p.name) o.name = p.name;
     o.gun = p.gun;
     o.act = p.act;
+    o.veh = p.veh;
     o.strength = p.gun;
     o.v = PROFILE_FIELDS.map((f) => p.stats[f.key]);
     if (p.pos) o.pos = p.pos;
     return o;
   });
   const weak = PRACTICE_PROFILE;
-  const practice = { id: weak.id, gun: weak.mmr, act: weak.mmr, strength: weak.mmr, v: PROFILE_FIELDS.map((f) => weak.stats[f.key] ?? null) };
+  const practice = { id: weak.id, gun: weak.mmr, act: weak.mmr, veh: weak.mmr, strength: weak.mmr, v: PROFILE_FIELDS.map((f) => weak.stats[f.key] ?? null) };
   const body = {
     format: OUTPUT_FORMAT,
     schema: PROFILE_SCHEMA,
     fields: PROFILE_FIELDS.map((f) => f.key),
     strengthWeights: STRENGTH_WEIGHTS,
     mmr: MMR_RULES,
+    mmr2: MMR_RULES_V2,
     mmrShift: mmrShift2,
     minWorldVer,
     worldVers: Object.fromEntries(Object.entries(worldVers).sort(([a], [b]) => cmpId(a, b))),
@@ -1026,7 +1164,7 @@ function roundMmr(v) {
 function jitterMmr(base, seedText) {
   const rnd = makeRandom(seedFrom(`${seedText}|mmr`));
   const move = () => (rnd() * 2 - 1) * MMR_JITTER;
-  return { gun: roundMmr(base.gun + move()), act: roundMmr(base.act + move()) };
+  return { gun: roundMmr(base.gun + move()), act: roundMmr(base.act + move()), veh: roundMmr(base.veh + move()) };
 }
 function median(sorted) {
   const n = sorted.length;
@@ -1063,7 +1201,8 @@ function checkOutput(json) {
   if (!Array.isArray(json?.fields) || json.fields.join(",") !== PROFILE_FIELDS.map((f) => f.key).join(",")) problems.push("fields が違う");
   if (!Array.isArray(json?.profiles) || json.profiles.length === 0) problems.push("profiles が空");
   if (typeof json?.mmr?.start !== "number") problems.push("mmr（重み）がない");
-  if (!Number.isFinite(json?.mmrShift?.gun) || !Number.isFinite(json?.mmrShift?.act)) problems.push("mmrShift がない");
+  if (typeof json?.mmr2?.start !== "number") problems.push("mmr2（新しい式の重み）がない");
+  if (!Number.isFinite(json?.mmrShift?.gun) || !Number.isFinite(json?.mmrShift?.act) || !Number.isFinite(json?.mmrShift?.veh)) problems.push("mmrShift がない");
   for (const p of json?.profiles ?? []) {
     if (!Array.isArray(p.v) || p.v.length !== PROFILE_FIELDS.length) {
       problems.push(`${p.id}: 値の数が違う`);
@@ -1075,7 +1214,7 @@ function checkOutput(json) {
       if (typeof v !== "number" || !Number.isFinite(v)) problems.push(`${p.id}: ${f.key} が数でない`);
       else if (v < f.min || v > f.max) problems.push(`${p.id}: ${f.key}=${v} が範囲の外`);
     });
-    if (!Number.isFinite(p.gun) || !Number.isFinite(p.act)) problems.push(`${p.id}: gun か act が数でない`);
+    if (!Number.isFinite(p.gun) || !Number.isFinite(p.act) || !Number.isFinite(p.veh)) problems.push(`${p.id}: gun か act か veh が数でない`);
     if (p.strength !== p.gun) problems.push(`${p.id}: strength が gun と違う`);
     if (!["real", "variant", "seed"].includes(p.kind)) problems.push(`${p.id}: kind が違う`);
     if ("code" in p && !isCode(p.code)) problems.push(`${p.id}: 記録コードの形が違う`);
