@@ -129,7 +129,8 @@ var FIELDS = [
   veh("heli_reversals_min", "1 分あたりの左右の切り返し", "回/分", 10, 240),
   vehCount("veh_crashes", "敵に撃たれずに壊した回数", "回", 100),
   { key: "veh_shots_main", label: "主砲とロケットを撃った数", unit: "発", kind: "number", scale: 1, min: 0, max: 500, jitter: 0, recordOnly: true },
-  { key: "veh_shots_mg", label: "乗り物の機関銃を撃った数", unit: "発", kind: "number", scale: 1, min: 0, max: 5e3, jitter: 0, recordOnly: true },
+  // 上限は 5000 だったが、小型ヘリのミニガン（毎分 1500 発）で長く飛ぶと超えて試合ごとはじかれるので、133 番と同じ 30000 にした（2026-12-17。前の版の試合にも効く）
+  { key: "veh_shots_mg", label: "乗り物の機関銃を撃った数", unit: "発", kind: "number", scale: 1, min: 0, max: 3e4, jitter: 0, recordOnly: true },
   veh("veh_hit_pct", "乗り物の武器の命中率", "%", 10, 100),
   // ── 乗り物の装備 ──（92〜97。schema 7 から。配布のファイルにも入れる。AI の運転手が同じ物を使う）
   { key: "gear_tank_main", label: "戦車の主武器（番号＋1。0 は使っていない）", unit: "gearId", kind: "category", scale: 1, min: 0, max: 63, ignoreZero: true },
@@ -185,7 +186,13 @@ var FIELDS = [
   count("veh_direct_hits", "直撃の弾が当たった数", "発", 5e3),
   { key: "veh_ai_mmr", label: "近い AI の車両 MMR", unit: "MMR", kind: "number", scale: 1, min: 0, max: 9999, jitter: 0, recordOnly: true },
   { ...pct("veh_near_pct", "車両 MMR を比べた AI のうち近い割合", 0), recordOnly: true },
-  count("exposed_sec", "敵から見えていた秒数", "秒", 10800)
+  count("exposed_sec", "敵から見えていた秒数", "秒", 10800),
+  // ── 小型ヘリ ──（142〜145。schema 12 から。2026-12-17 Ran「B 今から分ける」。SPEC-v2.md の 17 章。記録するだけで配布のファイルには入れない）
+  // 112 の veh_heli_sec と、ヘリの飛び方などの AI 用の記録（83〜87・113・116〜127）は、この版から攻撃ヘリだけ
+  count("veh_sheli_sec", "小型ヘリに乗っていた秒数", "秒", 3600),
+  { key: "gear_sheli_main", label: "小型ヘリのロケットの枠（番号＋1。0 は使っていない）", unit: "gearId", kind: "category", scale: 1, min: 0, max: 63, ignoreZero: true, recordOnly: true },
+  { key: "gear_sheli_sub", label: "小型ヘリの機関銃の枠（番号＋1。0 は使っていない）", unit: "gearId", kind: "category", scale: 1, min: 0, max: 63, ignoreZero: true, recordOnly: true },
+  { key: "gear_sheli_cm", label: "小型ヘリのガジェット（番号＋1。0 は使っていない）", unit: "gearId", kind: "category", scale: 1, min: 0, max: 63, ignoreZero: true, recordOnly: true }
 ];
 var POS_FIELDS = FIELDS.filter((f) => f.kind === "position");
 var PROFILE_APPENDED_KEYS = [
