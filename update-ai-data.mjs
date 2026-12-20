@@ -661,6 +661,14 @@ var MMR_RULES_V2 = {
 function usesV2(stats) {
   return stats != null && stats.score_total != null;
 }
+var STEP_HISTORY = [
+  { until: Date.parse("2026-12-18T16:07:11Z") / 1e3, maxStep: 100, kSteps: [[10, 120], [30, 80]], kLast: 40 }
+];
+function rulesAt(rules, endedAt, history = STEP_HISTORY) {
+  if (endedAt == null) return rules;
+  const h = history.find((x) => endedAt < x.until);
+  return h ? { ...rules, maxStep: h.maxStep, kSteps: h.kSteps, kLast: h.kLast } : rules;
+}
 function weighted(pairs) {
   let sum = 0;
   let weight = 0;
@@ -794,15 +802,17 @@ function replayPlayer(matches, rules = MMR_RULES, shift = { gun: 0, act: 0, veh:
   const steps = [];
   for (const match of sortMatches(matches)) {
     const s = match.stats;
+    const now = rulesAt(rules, match.endedAt);
+    const now2 = rulesAt(rules2, match.endedAt);
     if (usesV2(s)) {
       const r = matchScoresV2(s, rules2);
-      if (r.fight != null) gun = updateMmr(gun.mmr, gun.n, r.fight, s.gun_ai_mmr, s.gun_near_pct, rules2, shift.gun ?? 0);
-      act = updateMmr(act.mmr, act.n, r.act, s.act_ai_mmr, s.act_near_pct, rules2, shift.act ?? 0);
-      if (r.veh != null) veh2 = updateMmr(veh2.mmr, veh2.n, r.veh, s.veh_ai_mmr, s.veh_near_pct, rules2, shift.veh ?? 0);
+      if (r.fight != null) gun = updateMmr(gun.mmr, gun.n, r.fight, s.gun_ai_mmr, s.gun_near_pct, now2, shift.gun ?? 0);
+      act = updateMmr(act.mmr, act.n, r.act, s.act_ai_mmr, s.act_near_pct, now2, shift.act ?? 0);
+      if (r.veh != null) veh2 = updateMmr(veh2.mmr, veh2.n, r.veh, s.veh_ai_mmr, s.veh_near_pct, now2, shift.veh ?? 0);
     } else {
       const r = matchScores(s, rules);
-      gun = updateMmr(gun.mmr, gun.n, r.gun, s.gun_ai_mmr, s.gun_near_pct, rules, shift.gun ?? 0);
-      act = updateMmr(act.mmr, act.n, r.act, s.act_ai_mmr, s.act_near_pct, rules, shift.act ?? 0);
+      gun = updateMmr(gun.mmr, gun.n, r.gun, s.gun_ai_mmr, s.gun_near_pct, now, shift.gun ?? 0);
+      act = updateMmr(act.mmr, act.n, r.act, s.act_ai_mmr, s.act_near_pct, now, shift.act ?? 0);
     }
     steps.push({ match, gun: gun.mmr, act: act.mmr, veh: veh2.mmr, gunN: gun.n, actN: act.n, vehN: veh2.n });
   }
