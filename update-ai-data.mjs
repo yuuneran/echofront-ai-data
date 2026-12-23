@@ -14,7 +14,7 @@ var veh = (key, label, unit, scale, max, agg) => ({ key, label, unit, kind: "num
 var vehCount = (key, label, unit, max) => veh(key, label, unit, 1, max, "count");
 var POS_CELLS = 512;
 var POS_MAX_SHARE = 100;
-var POS_SECTORS = 3;
+var POS_SECTORS = 5;
 var POS_PER_SECTOR = 4;
 var posKey = (s, n) => `pos_s${s}_${n}`;
 function posParts(v) {
@@ -192,7 +192,16 @@ var FIELDS = [
   count("veh_sheli_sec", "小型ヘリに乗っていた秒数", "秒", 3600),
   { key: "gear_sheli_main", label: "小型ヘリのロケットの枠（番号＋1。0 は使っていない）", unit: "gearId", kind: "category", scale: 1, min: 0, max: 63, ignoreZero: true, recordOnly: true },
   { key: "gear_sheli_sub", label: "小型ヘリの機関銃の枠（番号＋1。0 は使っていない）", unit: "gearId", kind: "category", scale: 1, min: 0, max: 63, ignoreZero: true, recordOnly: true },
-  { key: "gear_sheli_cm", label: "小型ヘリのガジェット（番号＋1。0 は使っていない）", unit: "gearId", kind: "category", scale: 1, min: 0, max: 63, ignoreZero: true, recordOnly: true }
+  { key: "gear_sheli_cm", label: "小型ヘリのガジェット（番号＋1。0 は使っていない）", unit: "gearId", kind: "category", scale: 1, min: 0, max: 63, ignoreZero: true, recordOnly: true },
+  // ── よくいた場所のセクター 4・5 ──（146〜153。schema 13 から。2 つ目のマップは 5 セクター。配布のファイルでは、前からの 12 項目と同じ pos に入れる。SPEC-v2.md の 18 章）
+  pos(4, 1),
+  pos(4, 2),
+  pos(4, 3),
+  pos(4, 4),
+  pos(5, 1),
+  pos(5, 2),
+  pos(5, 3),
+  pos(5, 4)
 ];
 var POS_FIELDS = FIELDS.filter((f) => f.kind === "position");
 var PROFILE_APPENDED_KEYS = [
