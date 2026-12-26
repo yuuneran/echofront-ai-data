@@ -967,6 +967,23 @@ function atLeastVer(ver, minVer) {
 var OUTPUT_FORMAT = 3;
 var MAX_DISPLAY_NAME = 32;
 var MMR_JITTER = 25;
+var MAP_MIN_MATCHES = 3;
+var MAP_SHARED = /* @__PURE__ */ new Set([
+  "side",
+  "platform",
+  "reaction_ms",
+  "reload_at_pct",
+  "revive_rate",
+  "kills",
+  "deaths",
+  "kd",
+  "won",
+  "gun_ai_mmr",
+  "gun_near_pct",
+  "act_ai_mmr",
+  "act_near_pct"
+]);
+var MAP_FIELDS = PROFILE_FIELDS.filter((f) => !MAP_SHARED.has(f.key));
 var DEFAULT_OPTIONS = {
   targetProfiles: 64,
   // これより少なければ、ずらしで増やす（AI は最大 31 体なので、その倍ほど）
@@ -1047,6 +1064,37 @@ function combinePositions(matches) {
   }
   return out;
 }
+function combineMaps(matches) {
+  const byMap = /* @__PURE__ */ new Map();
+  for (const m of matches) {
+    const id = m.stats.map_id;
+    if (id == null) continue;
+    if (!byMap.has(id)) byMap.set(id, []);
+    byMap.get(id).push(m);
+  }
+  const out = {};
+  for (const id of [...byMap.keys()].sort((x, y) => x - y)) {
+    const rows = byMap.get(id);
+    const all = combineMatches(rows);
+    const one = {};
+    for (const f of MAP_FIELDS) {
+      if (all[f.key] == null) continue;
+      if (f.kind !== "category" && rows.length < MAP_MIN_MATCHES) continue;
+      one[f.key] = all[f.key];
+    }
+    if (Object.keys(one).length > 0) out[String(id)] = one;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+function jitterMaps(maps, stats, seedText) {
+  if (!maps) return null;
+  const out = {};
+  for (const [id, one] of Object.entries(maps)) {
+    const moved = jitter({ ...stats, ...one }, seedText);
+    out[id] = Object.fromEntries(Object.keys(one).map((k) => [k, moved[k]]));
+  }
+  return out;
+}
 function topCells(tally) {
   const top = [...tally].sort((x, y) => y[1] - x[1] || x[0] - y[0]).slice(0, POS_PER_SECTOR);
   const total = top.reduce((a, [, share2]) => a + share2, 0);
@@ -1078,7 +1126,8 @@ function aggregate(records, options = {}) {
       act: roundMmr(shownMmr(mmr.players.get(key).act, mmr.players.get(key).actN, mmr.shift.act, MMR_RULES)),
       veh: roundMmr(shownMmr(mmr.players.get(key).veh, mmr.players.get(key).vehN, mmr.shift.veh, MMR_RULES_V2)),
       stats: combineMatches(rows),
-      pos: combinePositions(rows)
+      pos: combinePositions(rows),
+      maps: combineMaps(rows)
     };
   });
   const medianSource = players.length > 0 ? players.map((p) => p.stats) : SEED_PROFILES.map((s) => s.stats);
@@ -1095,7 +1144,7 @@ function aggregate(records, options = {}) {
     for (const f of PROFILE_FIELDS) out2[f.key] = stats[f.key] ?? (f.keepNull ? null : medians[f.key]);
     return out2;
   };
-  let bases = players.map((p) => ({ id: p.key, kind: "real", code: p.code, name: p.name, n: p.n, gun: p.gun, act: p.act, veh: p.veh, stats: fill(p.stats), pos: p.pos }));
+  let bases = players.map((p) => ({ id: p.key, kind: "real", code: p.code, name: p.name, n: p.n, gun: p.gun, act: p.act, veh: p.veh, stats: fill(p.stats), pos: p.pos, maps: p.maps }));
   if (bases.length > opt.maxProfiles) {
     bases.sort((a, b) => a.gun - b.gun || cmpId(a.id, b.id));
     const picked = [];
@@ -1106,7 +1155,7 @@ function aggregate(records, options = {}) {
   }
   const seedUsed = players.length < opt.seedUntil;
   if (seedUsed) {
-    for (const s of SEED_PROFILES) bases.push({ id: s.id, kind: "seed", code: null, name: null, n: 0, gun: s.mmr, act: s.mmr, veh: s.mmr, stats: fill(s.stats), pos: null });
+    for (const s of SEED_PROFILES) bases.push({ id: s.id, kind: "seed", code: null, name: null, n: 0, gun: s.mmr, act: s.mmr, veh: s.mmr, stats: fill(s.stats), pos: null, maps: null });
   }
   const profiles = [];
   const copies = Math.min(opt.maxCopiesPerSource, Math.max(1, Math.ceil(opt.targetProfiles / Math.max(bases.length, 1))));
@@ -1114,7 +1163,7 @@ function aggregate(records, options = {}) {
     profiles.push({ ...b, src: b.id });
     for (let n = 1; n < copies; n++) {
       const id = `${b.id}~${n}`;
-      profiles.push({ ...b, id, src: b.id, kind: "variant", ...jitterMmr(b, id), stats: jitter(b.stats, id) });
+      profiles.push({ ...b, id, src: b.id, kind: "variant", ...jitterMmr(b, id), stats: jitter(b.stats, id), maps: jitterMaps(b.maps, b.stats, id) });
     }
   }
   const out = profiles.sort((a, b) => a.gun - b.gun || cmpId(a.id, b.id)).map((p) => {
@@ -1127,6 +1176,7 @@ function aggregate(records, options = {}) {
     o.strength = p.gun;
     o.v = PROFILE_FIELDS.map((f) => p.stats[f.key]);
     if (p.pos) o.pos = p.pos;
+    if (p.maps) o.maps = Object.fromEntries(Object.entries(p.maps).map(([id, one]) => [id, MAP_FIELDS.map((f) => one[f.key] ?? null)]));
     return o;
   });
   const weak = PRACTICE_PROFILE;
@@ -1135,6 +1185,7 @@ function aggregate(records, options = {}) {
     format: OUTPUT_FORMAT,
     schema: PROFILE_SCHEMA,
     fields: PROFILE_FIELDS.map((f) => f.key),
+    mapFields: MAP_FIELDS.map((f) => PROFILE_FIELDS.indexOf(f)),
     strengthWeights: STRENGTH_WEIGHTS,
     mmr: MMR_RULES,
     mmr2: MMR_RULES_V2,
@@ -1225,6 +1276,7 @@ function checkOutput(json) {
   if (json?.format !== OUTPUT_FORMAT) problems.push("format が違う");
   if (json?.schema !== PROFILE_SCHEMA) problems.push("schema が違う");
   if (!Array.isArray(json?.fields) || json.fields.join(",") !== PROFILE_FIELDS.map((f) => f.key).join(",")) problems.push("fields が違う");
+  if (!Array.isArray(json?.mapFields) || json.mapFields.join(",") !== MAP_FIELDS.map((f) => PROFILE_FIELDS.indexOf(f)).join(",")) problems.push("mapFields が違う");
   if (!Array.isArray(json?.profiles) || json.profiles.length === 0) problems.push("profiles が空");
   if (typeof json?.mmr?.start !== "number") problems.push("mmr（重み）がない");
   if (typeof json?.mmr2?.start !== "number") problems.push("mmr2（新しい式の重み）がない");
@@ -1246,6 +1298,7 @@ function checkOutput(json) {
     if ("code" in p && !isCode(p.code)) problems.push(`${p.id}: 記録コードの形が違う`);
     if (p.kind === "seed" && ("code" in p || "name" in p)) problems.push(`${p.id}: 種の成績に記録コードや名前がある`);
     if ("pos" in p) problems.push(...checkPos(p));
+    if ("maps" in p) problems.push(...checkMaps(p));
     if ("name" in p && (typeof p.name !== "string" || p.name.length === 0 || p.name.length > MAX_DISPLAY_NAME)) {
       problems.push(`${p.id}: 名前の形が違う`);
     }
@@ -1257,6 +1310,7 @@ function checkOutput(json) {
   if (!Array.isArray(pr?.v) || pr.v.length !== PROFILE_FIELDS.length || !Number.isFinite(pr.gun) || !Number.isFinite(pr.act)) problems.push("practice が違う");
   else if (PROFILE_FIELDS.some((f, i) => !(pr.v[i] === null && f.keepNull) && (typeof pr.v[i] !== "number" || pr.v[i] < f.min || pr.v[i] > f.max))) problems.push("practice の値が違う");
   if (pr && "pos" in pr) problems.push("practice に pos がある");
+  if (pr && "maps" in pr) problems.push("practice に maps がある");
   const ai = json?.aiStats;
   if (ai == null || typeof ai !== "object" || Array.isArray(ai)) problems.push("aiStats の形が違う");
   else {
@@ -1264,6 +1318,23 @@ function checkOutput(json) {
       if (!isCode(code)) problems.push(`aiStats: 記録コード ${code} の形が違う`);
       if (!Array.isArray(v) || v.length !== 2 || !v.every((n) => Number.isInteger(n) && n >= 0)) problems.push(`aiStats: ${code} の数の形が違う`);
     }
+  }
+  return problems;
+}
+function checkMaps(p) {
+  const problems = [];
+  if (p.kind === "seed") problems.push(`${p.id}: 種の成績に maps がある`);
+  if (p.maps == null || typeof p.maps !== "object" || Array.isArray(p.maps) || Object.keys(p.maps).length === 0) return [...problems, `${p.id}: maps の形が違う`];
+  for (const [mapId, v] of Object.entries(p.maps)) {
+    if (!/^(0|[1-9][0-9]*)$/.test(mapId)) problems.push(`${p.id}: maps のマップの番号 ${mapId} が数でない`);
+    if (!Array.isArray(v) || v.length !== MAP_FIELDS.length) {
+      problems.push(`${p.id}: maps の ${mapId} の値の数が違う`);
+      continue;
+    }
+    MAP_FIELDS.forEach((f, i) => {
+      if (v[i] === null) return;
+      if (typeof v[i] !== "number" || !Number.isFinite(v[i]) || v[i] < f.min || v[i] > f.max) problems.push(`${p.id}: maps の ${mapId}.${f.key}=${v[i]} が範囲の外`);
+    });
   }
   return problems;
 }
