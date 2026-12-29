@@ -201,7 +201,9 @@ var FIELDS = [
   pos(5, 1),
   pos(5, 2),
   pos(5, 3),
-  pos(5, 4)
+  pos(5, 4),
+  // ── プレイヤーレベル ──（154。schema 14 から。2026-12-29 Ran。SPEC-v2.md の 20 章。配布のファイルでは v でなく level に入れる）
+  { key: "player_level", label: "試合が終わったときのプレイヤーレベル", unit: "Lv", kind: "number", scale: 1, min: 0, max: 60, jitter: 0, recordOnly: true }
 ];
 var POS_FIELDS = FIELDS.filter((f) => f.kind === "position");
 var PROFILE_APPENDED_KEYS = [
@@ -963,6 +965,44 @@ function atLeastVer(ver, minVer) {
   return compareWorldVer(ver, minVer) >= 0;
 }
 
+// src/level.js
+var MAX_PLAYER_LEVEL = 60;
+var EARLY_LAST = 21;
+var XP_LV1 = 2e3;
+var XP_EARLY_STEP = 200;
+var LATE_ADD_FIRST = 500;
+var LATE_ADD_LAST = 5e3;
+var LEVEL_SINCE_VER = "0.1.0";
+var TYPICAL_SCORE = 5e3;
+function xpOfLevel(l) {
+  if (l <= 0) return 0;
+  if (l <= EARLY_LAST) return XP_LV1 + XP_EARLY_STEP * (l - 1);
+  const k = l - EARLY_LAST;
+  const span = MAX_PLAYER_LEVEL - EARLY_LAST - 1;
+  const base = XP_LV1 + XP_EARLY_STEP * (EARLY_LAST - 1);
+  const added = LATE_ADD_FIRST * k + (LATE_ADD_LAST - LATE_ADD_FIRST) / span * k * (k - 1) * 0.5;
+  return Math.round((base + added) / 100) * 100;
+}
+function levelFromXp(xp) {
+  let level = 0;
+  let need = 0;
+  while (level < MAX_PLAYER_LEVEL) {
+    need += xpOfLevel(level + 1);
+    if (xp < need) break;
+    level++;
+  }
+  return level;
+}
+function playerLevelOf(matches) {
+  const sent = matches.map((m) => m.stats.player_level).filter((v) => v != null);
+  if (sent.length > 0) return Math.max(...sent);
+  const rows = matches.filter((m) => atLeastVer(m.worldVer ?? "", LEVEL_SINCE_VER));
+  if (rows.length === 0) return null;
+  const known = rows.map((m) => m.stats.score_total).filter((v) => v != null);
+  const typical = known.length > 0 ? known.reduce((a, b) => a + b, 0) / known.length : TYPICAL_SCORE;
+  return levelFromXp(rows.reduce((a, m) => a + (m.stats.score_total ?? typical), 0));
+}
+
 // src/aggregate.js
 var OUTPUT_FORMAT = 3;
 var MAX_DISPLAY_NAME = 32;
@@ -1127,7 +1167,8 @@ function aggregate(records, options = {}) {
       veh: roundMmr(shownMmr(mmr.players.get(key).veh, mmr.players.get(key).vehN, mmr.shift.veh, MMR_RULES_V2)),
       stats: combineMatches(rows),
       pos: combinePositions(rows),
-      maps: combineMaps(rows)
+      maps: combineMaps(rows),
+      level: playerLevelOf(rows)
     };
   });
   const medianSource = players.length > 0 ? players.map((p) => p.stats) : SEED_PROFILES.map((s) => s.stats);
@@ -1144,7 +1185,7 @@ function aggregate(records, options = {}) {
     for (const f of PROFILE_FIELDS) out2[f.key] = stats[f.key] ?? (f.keepNull ? null : medians[f.key]);
     return out2;
   };
-  let bases = players.map((p) => ({ id: p.key, kind: "real", code: p.code, name: p.name, n: p.n, gun: p.gun, act: p.act, veh: p.veh, stats: fill(p.stats), pos: p.pos, maps: p.maps }));
+  let bases = players.map((p) => ({ id: p.key, kind: "real", code: p.code, name: p.name, n: p.n, gun: p.gun, act: p.act, veh: p.veh, stats: fill(p.stats), pos: p.pos, maps: p.maps, level: p.level }));
   if (bases.length > opt.maxProfiles) {
     bases.sort((a, b) => a.gun - b.gun || cmpId(a.id, b.id));
     const picked = [];
@@ -1155,7 +1196,7 @@ function aggregate(records, options = {}) {
   }
   const seedUsed = players.length < opt.seedUntil;
   if (seedUsed) {
-    for (const s of SEED_PROFILES) bases.push({ id: s.id, kind: "seed", code: null, name: null, n: 0, gun: s.mmr, act: s.mmr, veh: s.mmr, stats: fill(s.stats), pos: null, maps: null });
+    for (const s of SEED_PROFILES) bases.push({ id: s.id, kind: "seed", code: null, name: null, n: 0, gun: s.mmr, act: s.mmr, veh: s.mmr, stats: fill(s.stats), pos: null, maps: null, level: null });
   }
   const profiles = [];
   const copies = Math.min(opt.maxCopiesPerSource, Math.max(1, Math.ceil(opt.targetProfiles / Math.max(bases.length, 1))));
@@ -1174,6 +1215,7 @@ function aggregate(records, options = {}) {
     o.act = p.act;
     o.veh = p.veh;
     o.strength = p.gun;
+    if (p.level != null) o.level = p.level;
     o.v = PROFILE_FIELDS.map((f) => p.stats[f.key]);
     if (p.pos) o.pos = p.pos;
     if (p.maps) o.maps = Object.fromEntries(Object.entries(p.maps).map(([id, one]) => [id, MAP_FIELDS.map((f) => one[f.key] ?? null)]));
@@ -1297,6 +1339,8 @@ function checkOutput(json) {
     if (!["real", "variant", "seed"].includes(p.kind)) problems.push(`${p.id}: kind が違う`);
     if ("code" in p && !isCode(p.code)) problems.push(`${p.id}: 記録コードの形が違う`);
     if (p.kind === "seed" && ("code" in p || "name" in p)) problems.push(`${p.id}: 種の成績に記録コードや名前がある`);
+    if ("level" in p && (!Number.isInteger(p.level) || p.level < 0 || p.level > MAX_PLAYER_LEVEL)) problems.push(`${p.id}: level の形が違う`);
+    if (p.kind === "seed" && "level" in p) problems.push(`${p.id}: 種の成績に level がある`);
     if ("pos" in p) problems.push(...checkPos(p));
     if ("maps" in p) problems.push(...checkMaps(p));
     if ("name" in p && (typeof p.name !== "string" || p.name.length === 0 || p.name.length > MAX_DISPLAY_NAME)) {
