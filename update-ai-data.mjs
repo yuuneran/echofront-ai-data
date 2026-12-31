@@ -851,6 +851,12 @@ function replayAll(groups, rules = MMR_RULES, rules2 = MMR_RULES_V2) {
 
 // src/validate.js
 var ENOUGH_KILLS = 5;
+var ENOUGH_SHOTS = 50;
+function enoughToJudge(s) {
+  if (s.kills < ENOUGH_KILLS) return false;
+  if (s.shots_near == null && s.shots_mid == null && s.shots_far == null) return true;
+  return (s.shots_near ?? 0) + (s.shots_mid ?? 0) + (s.shots_far ?? 0) >= ENOUGH_SHOTS;
+}
 var VEH_SEC_SLACK = 60;
 var HELI_SEC_SLACK = 5;
 var RULES = [
@@ -866,13 +872,13 @@ var RULES = [
   },
   {
     name: "accuracy",
-    label: `${ENOUGH_KILLS} 人以上倒して、命中率が 85% より高い`,
-    test: (s) => s.kills >= ENOUGH_KILLS && (s.accuracy ?? 0) > 85
+    label: `${ENOUGH_KILLS} 人以上倒し、${ENOUGH_SHOTS} 発以上撃って、命中率が 85% より高い`,
+    test: (s) => enoughToJudge(s) && (s.accuracy ?? 0) > 85
   },
   {
     name: "headshot",
-    label: `${ENOUGH_KILLS} 人以上倒して、当たったうち 90% より多くが頭`,
-    test: (s) => s.kills >= ENOUGH_KILLS && (s.headshot_rate ?? 0) > 90
+    label: `${ENOUGH_KILLS} 人以上倒し、${ENOUGH_SHOTS} 発以上撃って、当たったうち 90% より多くが頭`,
+    test: (s) => enoughToJudge(s) && (s.headshot_rate ?? 0) > 90
   },
   {
     name: "kd",
